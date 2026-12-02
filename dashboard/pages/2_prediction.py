@@ -3,14 +3,25 @@ PAGE 2 — Prediction
 Upload TLE → Run Prediction → Display Results
 """
 
-# Check if TensorFlow is available (not installed on Streamlit Cloud)
+import os
+
+# Check if ONNX Runtime or TensorFlow is available for live LSTM inference
+_ONNX_MODEL_PATH = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "..", "models", "lstm_trajectory_model.onnx")
+)
+try:
+    import onnxruntime as _ort  # noqa: F401
+    _ORT_AVAILABLE = os.path.exists(_ONNX_MODEL_PATH)
+except ImportError:
+    _ORT_AVAILABLE = False
+
 try:
     import tensorflow as _tf  # noqa: F401
     _TF_AVAILABLE = True
 except ImportError:
     _TF_AVAILABLE = False
 
-import os
+_ENGINE_AVAILABLE = _ORT_AVAILABLE or _TF_AVAILABLE
 import time
 import tempfile
 
@@ -129,9 +140,9 @@ def render():
     st.markdown("<br>", unsafe_allow_html=True)
 
     # -----------------------------------------------------------------------
-    # Cloud Mode Banner (when TensorFlow not available)
+    # Cloud Mode Banner (when neither ONNX Runtime nor TensorFlow is available)
     # -----------------------------------------------------------------------
-    if not _TF_AVAILABLE:
+    if not _ENGINE_AVAILABLE:
         st.markdown("""
         <div style="background:rgba(0,212,255,0.08);border:1px solid rgba(0,212,255,0.3);
                     border-radius:12px;padding:16px 20px;margin-bottom:16px;">
@@ -140,7 +151,7 @@ def render():
                 <div>
                     <div style="font-size:13px;font-weight:700;color:#00D4FF;">Cloud Deployment Mode</div>
                     <div style="font-size:12px;color:#8BA3C7;margin-top:4px;">
-                        Live prediction requires TensorFlow (not installed on cloud). 
+                        Live prediction requires ONNX Runtime or TensorFlow. 
                         Click <strong style="color:#00FF9F;">"Load Last Results"</strong> below to view 
                         pre-computed results from 15,299 satellites. All charts, metrics, and data are available.
                     </div>
@@ -152,7 +163,7 @@ def render():
     # -----------------------------------------------------------------------
     # Run Button
     # -----------------------------------------------------------------------
-    can_run = _TF_AVAILABLE and ((tle_source != "Upload Custom TLE") or (uploaded_file is not None))
+    can_run = _ENGINE_AVAILABLE and ((tle_source != "Upload Custom TLE") or (uploaded_file is not None))
 
     col_run, col_load, _ = st.columns([1.2, 1, 3])
     with col_run:
@@ -161,13 +172,13 @@ def render():
             disabled=not can_run,
             type="primary",
             key="run_prediction_btn",
-            help="Requires TensorFlow (available when running locally)" if not _TF_AVAILABLE else None
+            help="Requires ONNX Runtime or TensorFlow" if not _ENGINE_AVAILABLE else None
         )
     with col_load:
         load_clicked = st.button(
             "Load Last Results",
             key="load_results_btn",
-            type="primary" if not _TF_AVAILABLE else "secondary"
+            type="primary" if not _ENGINE_AVAILABLE else "secondary"
         )
 
     # -----------------------------------------------------------------------
