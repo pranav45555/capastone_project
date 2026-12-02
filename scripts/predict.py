@@ -1,4 +1,4 @@
-﻿"""
+"""
 CollideX -- Step 8: Final Inference Engine
 ==============================================
 Single-command pipeline that produces all three required outputs:
@@ -55,6 +55,7 @@ RESULTS_DIR  = os.path.join(DATA_DIR, "results")
 DEFAULT_TLE  = os.path.join(DATA_DIR, "tle", "full_catalog_3le.txt")
 RF_MODEL     = os.path.join(MODEL_DIR, "collision_model_hybrid.pkl")
 LSTM_MODEL   = os.path.join(MODEL_DIR, "lstm_trajectory_model.keras")
+LSTM_ONNX    = os.path.join(MODEL_DIR, "lstm_trajectory_model.onnx")
 LSTM_SCALER  = os.path.join(MODEL_DIR, "lstm_scaler.pkl")
 
 HORIZONS     = [1, 6, 12, 24]          # prediction horizons in hours
@@ -147,15 +148,30 @@ def compute_trajectory_features(df: pd.DataFrame) -> pd.DataFrame:
 # ===========================================================================
 # MODULE 4  --  LSTM Trajectory Refinement
 # ===========================================================================
+def _predict_lstm_states(X_batch: np.ndarray) -> np.ndarray:
+    """Run LSTM inference using ONNX Runtime when available, else TensorFlow."""
+    if os.path.exists(LSTM_ONNX):
+        try:
+            import onnxruntime as ort
+            sess = ort.InferenceSession(LSTM_ONNX, providers=["CPUExecutionProvider"])
+            input_name = sess.get_inputs()[0].name
+            output_name = sess.get_outputs()[0].name
+            return sess.run([output_name], {input_name: X_batch.astype(np.float32)})[0]
+        except ImportError:
+            pass
+
+    tf = _load_tf()
+    model = tf.keras.models.load_model(LSTM_MODEL, compile=False)
+    return model.predict(X_batch, batch_size=512, verbose=0)
+
+
 def lstm_refine(df: pd.DataFrame) -> pd.DataFrame:
     """
     Vectorized batch LSTM inference.
     Builds all satellite input sequences as one numpy array,
-    calls model.predict() ONCE, then post-processes results.
+    calls model inference ONCE, then post-processes results.
     """
-    tf      = _load_tf()
-    model   = tf.keras.models.load_model(LSTM_MODEL, compile=False)
-    scaler  = joblib.load(LSTM_SCALER)
+    scaler = joblib.load(LSTM_SCALER)
 
     # ---- Build all sequences in one pass --------------------------------
     norad_ids  = []
@@ -180,8 +196,8 @@ def lstm_refine(df: pd.DataFrame) -> pd.DataFrame:
     scaled_matrix = scaler.transform(raw_matrix)                # (N, 24)
     X_batch       = scaled_matrix[:, :18].reshape(N, SEQ_LEN, len(FEAT_COLS))
 
-    # ---- Single model.predict call  (fast) ------------------------------
-    lstm_out_scaled = model.predict(X_batch, batch_size=512, verbose=0)   # (N, 6)
+    # ---- Single batch inference call (ONNX Runtime or TensorFlow) -------
+    lstm_out_scaled = _predict_lstm_states(X_batch)             # (N, 6)
 
     # ---- Inverse transform full output ----------------------------------
     dummy           = scaled_matrix.copy()
